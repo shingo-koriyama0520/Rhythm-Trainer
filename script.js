@@ -8,6 +8,7 @@
   const STORE_KEY='rhythmTrainerRecords';
   const SETTINGS_KEY='rhythmTrainerSettings';
   const COUNTDOWN_SECONDS=3, SCHEDULE_AHEAD=0.12, SCHEDULER_MS=25, RECORD_MS=1000;
+  const VOLUME_MULTIPLIER=3;
   const $=id=>document.getElementById(id);
   const dom={bpm:$('bpm'),bpmValue:$('bpmValue'),choices:$('rhythmChoices'),order:$('playOrder'),minutes:$('minutes'),seconds:$('seconds'),error:$('errorMessage'),today:$('todayTime'),current:$('currentRhythm'),next:$('nextRhythm'),remaining:$('remaining'),progress:$('progressBar'),position:$('position'),state:$('stateLabel')};
   let settings=loadSettings(), state='idle', audio=null, scheduler=null, animation=null, countdownTimer=null, wakeLock=null;
@@ -33,7 +34,7 @@
   function changeBpm(value){settings.bpm=Math.min(160,Math.max(50,Number(value)));dom.bpm.value=settings.bpm;dom.bpmValue.textContent=settings.bpm;saveSettings()}
 
   async function ensureAudio(){try{audio ||= new (window.AudioContext||window.webkitAudioContext)();await audio.resume();if(audio.state!=='running')throw Error();return true}catch{$('audioDialog').showModal();return false}}
-  function clickSound(time=audio.currentTime,frequency=1150,duration=.025,volume=.16){const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=frequency;g.gain.setValueAtTime(volume,time);g.gain.exponentialRampToValueAtTime(.001,time+duration);o.connect(g).connect(audio.destination);o.start(time);o.stop(time+duration)}
+  function clickSound(time=audio.currentTime,frequency=1150,duration=.025,volume=.16){const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=frequency;g.gain.setValueAtTime(Math.min(1,volume*VOLUME_MULTIPLIER),time);g.gain.exponentialRampToValueAtTime(.001,time+duration);o.connect(g).connect(audio.destination);o.start(time);o.stop(time+duration)}
   function scheduleNotes(){if(state!=='playing')return;const sub=rhythm(settings.selected[session.index]).subdivisions,interval=60/settings.bpm/sub;while(session.nextNote<audio.currentTime+SCHEDULE_AHEAD){clickSound(session.nextNote);session.nextNote+=interval}}
   async function start(){showError('');if(!settings.selected.length)return showError('リズムを選択してください');const duration=settings.minutes*60+settings.seconds;if(!duration)return showError('タイマーを設定してください');if(!await ensureAudio())return;resetSession();setState('countdown');await requestWakeLock();let count=COUNTDOWN_SECONDS;$('countdown').textContent=count;$('countdown').classList.remove('hidden');countdownTimer=setInterval(()=>{count--;if(count>0){$('countdown').textContent=count;return}clearInterval(countdownTimer);$('countdown').classList.add('hidden');beginRhythm()},1000)}
   function resetSession(){session={index:0,endAt:0,remainingMs:0,nextNote:0,lastRecordAt:0,lastWallAt:0,pendingByDate:{}}}
