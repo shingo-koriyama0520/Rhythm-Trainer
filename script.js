@@ -8,10 +8,11 @@
   const STORE_KEY='rhythmTrainerRecords';
   const SETTINGS_KEY='rhythmTrainerSettings';
   const COUNTDOWN_SECONDS=3, SCHEDULE_AHEAD=0.12, SCHEDULER_MS=25, RECORD_MS=1000;
-  const VOLUME_MULTIPLIER=3;
+  const VOLUME_MULTIPLIER=15;
+  const SAFE_PEAK_GAIN=.95;
   const $=id=>document.getElementById(id);
   const dom={bpm:$('bpm'),bpmValue:$('bpmValue'),choices:$('rhythmChoices'),order:$('playOrder'),minutes:$('minutes'),seconds:$('seconds'),error:$('errorMessage'),today:$('todayTime'),current:$('currentRhythm'),next:$('nextRhythm'),remaining:$('remaining'),progress:$('progressBar'),position:$('position'),state:$('stateLabel')};
-  let settings=loadSettings(), state='idle', audio=null, scheduler=null, animation=null, countdownTimer=null, wakeLock=null;
+  let settings=loadSettings(), state='idle', audio=null, audioOutput=null, scheduler=null, animation=null, countdownTimer=null, wakeLock=null;
   let session={index:0,endAt:0,remainingMs:0,nextNote:0,lastRecordAt:0,lastWallAt:0,pendingByDate:{}};
 
   function loadSettings(){try{return {...{bpm:80,selected:['quarter','eighth'],minutes:0,seconds:30},...JSON.parse(localStorage.getItem(SETTINGS_KEY)||'{}')}}catch{return {bpm:80,selected:['quarter'],minutes:0,seconds:30}}}
@@ -33,8 +34,8 @@
   function setState(next){state=next;const rules={idle:[1,0,0,0,1],countdown:[0,0,0,1,1],playing:[0,1,0,1,1],paused:[0,0,1,1,1],completed:[1,0,0,0,1]};['play','pause','resume','stop','reset'].forEach((id,i)=>$(id).disabled=!rules[next][i]);dom.state.textContent=next==='countdown'?'準備':next==='paused'?'一時停止':'現在';[dom.minutes,dom.seconds].forEach(x=>x.disabled=isLocked());renderChoices();renderOrder()}
   function changeBpm(value){settings.bpm=Math.min(160,Math.max(50,Number(value)));dom.bpm.value=settings.bpm;dom.bpmValue.textContent=settings.bpm;saveSettings()}
 
-  async function ensureAudio(){try{audio ||= new (window.AudioContext||window.webkitAudioContext)();await audio.resume();if(audio.state!=='running')throw Error();return true}catch{$('audioDialog').showModal();return false}}
-  function clickSound(time=audio.currentTime,frequency=1150,duration=.025,volume=.16){const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=frequency;g.gain.setValueAtTime(Math.min(1,volume*VOLUME_MULTIPLIER),time);g.gain.exponentialRampToValueAtTime(.001,time+duration);o.connect(g).connect(audio.destination);o.start(time);o.stop(time+duration)}
+  async function ensureAudio(){try{audio ||= new (window.AudioContext||window.webkitAudioContext)();if(!audioOutput){audioOutput=audio.createDynamicsCompressor();audioOutput.threshold.value=-1;audioOutput.knee.value=0;audioOutput.ratio.value=20;audioOutput.attack.value=.002;audioOutput.release.value=.08;audioOutput.connect(audio.destination)}await audio.resume();if(audio.state!=='running')throw Error();return true}catch{$('audioDialog').showModal();return false}}
+  function clickSound(time=audio.currentTime,frequency=1150,duration=.025,volume=.16){const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=frequency;g.gain.setValueAtTime(Math.min(SAFE_PEAK_GAIN,volume*VOLUME_MULTIPLIER),time);g.gain.exponentialRampToValueAtTime(.001,time+duration);o.connect(g).connect(audioOutput);o.start(time);o.stop(time+duration)}
   function scheduleNotes(){if(state!=='playing')return;const sub=rhythm(settings.selected[session.index]).subdivisions,interval=60/settings.bpm/sub;while(session.nextNote<audio.currentTime+SCHEDULE_AHEAD){clickSound(session.nextNote);session.nextNote+=interval}}
   async function start(){showError('');if(!settings.selected.length)return showError('リズムを選択してください');const duration=settings.minutes*60+settings.seconds;if(!duration)return showError('タイマーを設定してください');if(!await ensureAudio())return;resetSession();setState('countdown');await requestWakeLock();let count=COUNTDOWN_SECONDS;$('countdown').textContent=count;$('countdown').classList.remove('hidden');countdownTimer=setInterval(()=>{count--;if(count>0){$('countdown').textContent=count;return}clearInterval(countdownTimer);$('countdown').classList.add('hidden');beginRhythm()},1000)}
   function resetSession(){session={index:0,endAt:0,remainingMs:0,nextNote:0,lastRecordAt:0,lastWallAt:0,pendingByDate:{}}}
